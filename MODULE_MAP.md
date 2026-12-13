@@ -21,10 +21,10 @@ Generated from the current .tg source tree for **tigr-adb**.
 
 ## Source ownership
 
-- `adb_client/exports/bytesutil.tg`
-- `adb_client/exports/hostproto.tg`
-- `adb_client/exports/shellv2.tg`
-- `adb_client/exports/syncproto.tg`
+- `bytesutil.tg`
+- `hostproto.tg`
+- `shellv2.tg`
+- `syncproto.tg`
 - `adb_client/protocol/host.tg`
 - `adb_client/protocol/shell_v2.tg`
 - `adb_client/protocol/sync.tg`
@@ -83,15 +83,15 @@ Generated from the current .tg source tree for **tigr-adb**.
 
 ## Dependencies
 
-- `adb_client/exports/bytesutil.tg` → `adb_client.wire.bytes`
-- `adb_client/exports/bytesutil.tg` → `hexcodec`
-- `adb_client/exports/bytesutil.tg` → `strbytes`
-- `adb_client/exports/hostproto.tg` → `adb_client.protocol.host`
-- `adb_client/exports/hostproto.tg` → `bytesutil`
-- `adb_client/exports/shellv2.tg` → `adb_client.protocol.shell_v2`
-- `adb_client/exports/shellv2.tg` → `bytesutil`
-- `adb_client/exports/syncproto.tg` → `adb_client.protocol.sync`
-- `adb_client/exports/syncproto.tg` → `bytesutil`
+- `bytesutil.tg` → `adb_client.wire.bytes`
+- `bytesutil.tg` → `hexcodec`
+- `bytesutil.tg` → `strbytes`
+- `hostproto.tg` → `adb_client.protocol.host`
+- `hostproto.tg` → `bytesutil`
+- `shellv2.tg` → `adb_client.protocol.shell_v2`
+- `shellv2.tg` → `bytesutil`
+- `syncproto.tg` → `adb_client.protocol.sync`
+- `syncproto.tg` → `bytesutil`
 - `adb_client/protocol/host.tg` → `bytesutil`
 - `adb_client/protocol/shell_v2.tg` → `bytesutil`
 - `adb_client/protocol/sync.tg` → `bytesutil`

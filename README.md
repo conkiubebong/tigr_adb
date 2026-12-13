@@ -39,14 +39,14 @@ print("ADB host frame verified")
 
 Public imports include `bytesutil`, `hostproto`, `shellv2`, `syncproto`.
 
-The source tree keeps public entry files in `adb_client/exports/`. The release ZIP exposes the names listed above directly.
+Public entry files are at the repository root, matching the layout of the release ZIP.
 
 ## Test
 
 From this repository, check out any dependency repos beside it and run the release-profile test.
 
 ```sh
-daomai build tests/test_hostproto.tg --path . --path adb_client/exports --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --release -o module-test
+daomai build tests/test_hostproto.tg --path . --path ../tigr-bytesutil --release -o module-test
 ./module-test
 ```
 
