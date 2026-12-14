@@ -1,5 +1,5 @@
 # Compatibility entry for the public import syncproto.
 from bytesutil import str_to_hex, adb_hex_to_str, hex_byte_len, u32_le_hex, u32_le_at, hex_slice
-from adb_client.protocol.sync import ID_DATA, ID_DONE, ID_FAIL, ID_OKAY, ID_RECV, ID_SEND, ID_STAT, SYNC_GENERIC_HEADER_LEN, SYNC_STAT_REPLY_LEN, data_chunk_hex, done_frame_hex, generic_fail_text_at
-from adb_client.protocol.sync import generic_frame_hex, generic_id_at, generic_len_at, generic_payload_hex_at, generic_total_len_at, is_data_id, is_done_id, is_fail_id, is_okay_id, recv_request_hex, send_request_hex, stat_reply_exists
-from adb_client.protocol.sync import stat_reply_id_at, stat_reply_mode_at, stat_reply_mtime_at, stat_reply_size_at, stat_request_hex
+from adb.protocol.sync import ID_DATA, ID_DONE, ID_FAIL, ID_OKAY, ID_RECV, ID_SEND, ID_STAT, SYNC_GENERIC_HEADER_LEN, SYNC_STAT_REPLY_LEN, data_chunk_hex, done_frame_hex, generic_fail_text_at
+from adb.protocol.sync import generic_frame_hex, generic_id_at, generic_len_at, generic_payload_hex_at, generic_total_len_at, is_data_id, is_done_id, is_fail_id, is_okay_id, recv_request_hex, send_request_hex, stat_reply_exists
+from adb.protocol.sync import stat_reply_id_at, stat_reply_mode_at, stat_reply_mtime_at, stat_reply_size_at, stat_request_hex

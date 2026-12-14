@@ -1,3 +1,3 @@
 # Compatibility entry for the public import hostproto.
 from bytesutil import hex4_of_int, int_of_hex_text
-from adb_client.protocol.host import STATUS_FAIL, STATUS_OKAY, adb_version_of, hex4_len_of, host_request_frame, is_fail_status, is_okay_status, payload_text_of, request_cmd_len, request_cmd_text
+from adb.protocol.host import STATUS_FAIL, STATUS_OKAY, adb_version_of, hex4_len_of, host_request_frame, is_fail_status, is_okay_status, payload_text_of, request_cmd_len, request_cmd_text

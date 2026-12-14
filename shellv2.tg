@@ -1,4 +1,4 @@
 # Compatibility entry for the public import shellv2.
 from bytesutil import byte_to_hex, u32_le_hex, u32_le_at, adb_hex_byte_at, hex_byte_len, hex_slice
-from adb_client.protocol.shell_v2 import SHELL_HEADER_LEN, SHELL_ID_CLOSE_STDIN, SHELL_ID_EXIT, SHELL_ID_INVALID, SHELL_ID_STDERR, SHELL_ID_STDIN, SHELL_ID_STDOUT, SHELL_ID_WINDOW_SIZE_CHANGE, construct_close_stdin_packet_hex, construct_exit_packet_hex, construct_packet_hex, construct_stderr_packet_hex
-from adb_client.protocol.shell_v2 import construct_stdin_packet_hex, construct_stdout_packet_hex, packet_exit_code_at, packet_payload_hex_at, packet_payload_len_at, packet_tag_at, packet_total_len_at, stream_is_well_formed
+from adb.protocol.shell_v2 import SHELL_HEADER_LEN, SHELL_ID_CLOSE_STDIN, SHELL_ID_EXIT, SHELL_ID_INVALID, SHELL_ID_STDERR, SHELL_ID_STDIN, SHELL_ID_STDOUT, SHELL_ID_WINDOW_SIZE_CHANGE, construct_close_stdin_packet_hex, construct_exit_packet_hex, construct_packet_hex, construct_stderr_packet_hex
+from adb.protocol.shell_v2 import construct_stdin_packet_hex, construct_stdout_packet_hex, packet_exit_code_at, packet_payload_hex_at, packet_payload_len_at, packet_tag_at, packet_total_len_at, stream_is_well_formed

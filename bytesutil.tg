@@ -1,4 +1,4 @@
 # Compatibility entry for the public import bytesutil.
 from hexcodec import byte_to_hex, hex_byte_len
 from strbytes import str_to_hex
-from adb_client.wire.bytes import POW2_32, _adb_hex_digits, adb_hex_byte_at, adb_hex_digit_value, adb_hex_to_str, hex4_of_int, hex_slice, int_of_hex_text, u32_le_at, u32_le_hex
+from adb.wire.bytes import POW2_32, _adb_hex_digits, adb_hex_byte_at, adb_hex_digit_value, adb_hex_to_str, hex4_of_int, hex_slice, int_of_hex_text, u32_le_at, u32_le_hex
