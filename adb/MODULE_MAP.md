@@ -2,7 +2,7 @@
 
 ## Capabilities
 
-Install `tigr-adb` with `daomai install tigr-adb`. Public imports are `hostproto`, `shellv2`, `syncproto` and `bytesutil`; `adb` re-exports all four (not in the v0.1.6 release). The distribution depends on `tigr-bytesutil` v0.1.5. Release verification covers Windows x64 and Linux x64.
+Install `tigr_adb` with `daomai install tigr_adb`. Public imports are `hostproto`, `shellv2`, `syncproto` and `bytesutil`; `adb` re-exports all four (not in the v0.1.6 release). The distribution depends on `tigr_bytesutil` v0.1.5. Release verification covers Windows x64 and Linux x64.
 
 | Task | Public API | Source |
 | --- | --- | --- |
@@ -13,9 +13,9 @@ Install `tigr-adb` with `daomai install tigr-adb`. Public imports are `hostproto
 
 The module handles in-memory protocol frames. The application supplies the transport and complete input; binary helper offsets count raw bytes.
 
-See the [documentation](docs/README.md) and the [consumer example](https://github.com/conkiubebong/tigr-adb#quick-start).
+See the [documentation](docs/README.md) and the [consumer example](https://github.com/conkiubebong/tigr_adb#quick-start).
 
-Generated from the current .tg source tree for **tigr-adb**.
+Generated from the current .tg source tree for **tigr_adb**.
 
 - Distribution/import identifiers: `bytesutil, hostproto, shellv2, syncproto`
 

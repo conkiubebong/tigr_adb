@@ -15,7 +15,7 @@ The framing follows the ADB client of the DaoMaiViewPhone application, as noted 
 
 ## Dependency
 
-`tigr-bytesutil` v0.1.5 supplies `hexcodec` and `strbytes`.
+`tigr_bytesutil` v0.1.5 supplies `hexcodec` and `strbytes`.
 
 ## Platforms
 
@@ -25,13 +25,13 @@ The module is pure Tigr and uses no operating system calls. Release verification
 
 `tests/test_hostproto.tg` checks the `hostproto` byte layout and reply parsing. It prints `ALL_OK: True` when all checks pass. There is no test file for `shellv2`, `syncproto` or `bytesutil`.
 
-From a repository checkout, with `tigr-bytesutil` checked out beside it:
+From a repository checkout, with `tigr_bytesutil` checked out beside it:
 
 ```sh
-daomai build tests/test_hostproto.tg --path . --path ../tigr-bytesutil --release -o module-test
+daomai build tests/test_hostproto.tg --path . --path ../tigr_bytesutil --release -o module-test
 ./module-test
 ```
 
 On Windows use `module-test.exe` for the output and the executable.
 
-[update.json](https://github.com/conkiubebong/tigr-adb/blob/main/update.json) records the release ZIP, its SHA-256, the public imports and the dependencies.
+[update.json](https://github.com/conkiubebong/tigr_adb/blob/main/update.json) records the release ZIP, its SHA-256, the public imports and the dependencies.

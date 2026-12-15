@@ -1,6 +1,6 @@
-# tigr-adb documentation
+# tigr_adb documentation
 
-tigr-adb builds and reads the messages of three ADB protocols. It does not open connections: you send and receive the bytes yourself and pass complete frames to the parsing functions.
+tigr_adb builds and reads the messages of three ADB protocols. It does not open connections: you send and receive the bytes yourself and pass complete frames to the parsing functions.
 
 | Page | Contents |
 |---|---|

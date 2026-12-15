@@ -32,6 +32,6 @@ main()
 | `u32_le_hex(n: int) -> str` | the low 32 bits of `n` as four little-endian bytes |
 | `u32_le_at(hex_str: str, byte_pos: int) -> int` | the little-endian 32-bit number at a byte offset |
 | `hex_slice(hex_str: str, byte_start: int, byte_len: int) -> str` | a range given in bytes |
-| `byte_to_hex`, `hex_byte_len`, `str_to_hex` | re-exported from `tigr-bytesutil` |
+| `byte_to_hex`, `hex_byte_len`, `str_to_hex` | re-exported from `tigr_bytesutil` |
 
 Constant: `POW2_32` (4294967296).

@@ -1,4 +1,4 @@
-# tigr-adb
+# tigr_adb
 
 Encode and parse ADB host, shell v2 and sync protocol messages for Tigr. The module works on in-memory frames: your application supplies the transport and complete input. Tested on Windows x64 and Linux x64.
 
@@ -8,10 +8,10 @@ Run from your project's directory.
 
 ```sh
 daomai install tigr-bytesutil-0.1.5
-daomai install tigr-adb
+daomai install tigr_adb
 ```
 
-The module depends on `tigr-bytesutil` v0.1.5. You can also pass the ZIP URL from the [latest release](https://github.com/conkiubebong/tigr-adb/releases/latest) to `daomai install`.
+The module depends on `tigr_bytesutil` v0.1.5. You can also pass the ZIP URL from the [latest release](https://github.com/conkiubebong/tigr_adb/releases/latest) to `daomai install`.
 
 ## Quick start
 
