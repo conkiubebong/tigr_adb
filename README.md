@@ -7,7 +7,7 @@ Encode and parse ADB host, shell v2 and sync protocol messages for Tigr. The mod
 Run from your project's directory.
 
 ```sh
-daomai install tigr-bytesutil-0.1.5
+daomai install tigr_bytesutil-0.2.0
 daomai install tigr_adb
 ```
 

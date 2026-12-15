@@ -1,6 +1,10 @@
 {
   "name": "tigr_adb",
   "description": "Encode ADB host, shell and sync protocol messages.",
+  "summary": "Encodes and parses ADB host, shell v2 and sync protocol frames in memory; the caller supplies the transport.",
+  "domain": "android-device",
+  "use_when": "Build or parse Android Debug Bridge protocol messages; not a ready-made ADB client, since no socket transport is included.",
+  "keywords": ["adb", "android debug bridge", "shell v2", "sync protocol", "host request", "android"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.6": {

@@ -1,8 +1,8 @@
 # Shared low-level byte/hex helpers for the pure-Tigr ADB host-protocol port.
 #
 # Ported-in (byte-for-byte, same convention) from the already-verified
-# `tigr-binformat` crate's hex-byte-string workaround (see
-# ../tigr-binformat/binformat.tg) rather than reinventing it: gap #9 in
+# `tigr_binformat` crate's hex-byte-string workaround (see
+# ../tigr_binformat/binformat.tg) rather than reinventing it: gap #9 in
 # KNOWN_COMPILER_GAPS.md documents that Tigr's native `bytes` type round-trips
 # through a lossy-UTF-8 Rust `String` internally, so raw binary data (varint
 # continuation bits, arbitrary payload bytes, binary length fields) is
@@ -30,10 +30,10 @@
 
 # IMPORT HYGIENE (2026-12-02): this file used to define its own byte_to_hex,
 # hex_byte_len, utf8_encode_codepoint_hex and str_to_hex. Their names
-# collided with tigr-bytesutil's canonical hexcodec.tg/strbytes.tg as soon
-# as tigr-adb was imported into one program with any other library (E0907),
+# collided with tigr_bytesutil's canonical hexcodec.tg/strbytes.tg as soon
+# as tigr_adb was imported into one program with any other library (E0907),
 # and they were behavior-identical for byte values 0..255, so they now come
-# from tigr-bytesutil through TIGR_PATH (import them from `hexcodec` /
+# from tigr_bytesutil through TIGR_PATH (import them from `hexcodec` /
 # `strbytes`, not from this module). The DECODE side below stays local and
 # is prefixed `adb_`: unlike the canonical decoder it accepts uppercase hex
 # digits, and it reads hex text that callers (and real adb peers) supply.
@@ -61,7 +61,7 @@ def adb_hex_byte_at(hex_str: str, pos: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# UTF-8 encode/decode for str <-> hex-byte-string (same as tigr-binformat's
+# UTF-8 encode/decode for str <-> hex-byte-string (same as tigr_binformat's
 # str_to_hex/adb_hex_to_str - needed here for ASCII text arguments embedded in
 # binary frames, e.g. a sync `path` or a shell command string).
 # ---------------------------------------------------------------------------
@@ -99,7 +99,7 @@ def adb_hex_to_str(hex_str: str) -> str:
 
 # ---------------------------------------------------------------------------
 # NEW helpers needed specifically for the ADB wire formats (not present in
-# tigr-binformat, which only ever needed protobuf varints): fixed-width
+# tigr_binformat, which only ever needed protobuf varints): fixed-width
 # 4-hex-ASCII-digit lengths (the `host:` protocol) and 4-byte little-endian
 # u32 fields (shell v2 packet headers, sync headers).
 # ---------------------------------------------------------------------------
