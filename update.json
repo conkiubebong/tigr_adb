@@ -43,7 +43,7 @@
     },
     "v0.3.0": {
       "url": "https://github.com/conkiubebong/tigr_adb/releases/download/v0.3.0/tigr_adb-v0.3.0.zip",
-      "sha256": "SHA",
+      "sha256": "48357acbf6031fed3a5c98b221d082562197a129a3aea82883bacf697d83cb1e",
       "date": "2026-12-29",
       "dependencies": {
         "tigr_bytesutil": "v0.2.1",
