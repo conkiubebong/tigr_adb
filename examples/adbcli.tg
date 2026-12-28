@@ -1,0 +1,91 @@
+# A small adb client built on `adbclient`. It talks to an adb server that is
+# already running; it never starts or stops one.
+#
+#   adbcli [-P port] [-s serial] devices
+#   adbcli [-s serial] shell <command...>
+#   adbcli [-s serial] push <local> <remote>
+#   adbcli [-s serial] pull <remote> [local]
+#   adbcli [-s serial] install [-r ...] <apk>
+
+import sys
+from adbclient import AdbClient, AdbDevice, AdbShellResult, AdbError
+
+@extern("C", dll="kernel32.dll")
+def GetStdHandle(which: u32) -> int:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def WriteFile(h: int, buf: list[u8], n: u32, written: list[u32], ov: int) -> i32:
+    pass
+
+
+def emit(which: int, data: list[u8]) -> None:
+    """Raw bytes to stdout (-11) or stderr (-12), with no newline translation."""
+    if len(data) == 0:
+        return
+    done: list[u32] = [u32(0)]
+    WriteFile(GetStdHandle(u32(4294967296 + which)), data, u32(len(data)), done, 0)
+
+
+def say(which: int, text: str) -> None:
+    z: list[u8] = (text + "\n").encode_utf8z()
+    emit(which, z[0:len(z) - 1])
+
+
+def usage() -> int:
+    say(-12, "usage: adbcli [-P port] [-s serial] devices | shell <command...> | push <local> <remote> | pull <remote> [local] | install [options] <apk>")
+    return 1
+
+
+def run(args: list[str]) -> int:
+    port: int = 5037
+    serial: str = ""
+    at: int = 0
+    while at + 1 < len(args) and (args[at] == "-s" or args[at] == "-P"):
+        if args[at] == "-s":
+            serial = args[at + 1]
+        else:
+            port = int(args[at + 1])
+        at += 2
+    if at >= len(args):
+        return usage()
+    command: str = args[at]
+    rest: list[str] = args[at + 1:len(args)]
+    client: AdbClient = AdbClient(port)
+    if command == "devices":
+        say(-11, "List of devices attached")
+        for device in client.devices():
+            say(-11, device.serial + "\t" + device.state + " " + device.detail)
+        return 0
+    if command == "shell" and len(rest) > 0:
+        client.timeout_ms = -1
+        result: AdbShellResult = client.shell(serial, " ".join(rest))
+        emit(-11, result.stdout)
+        emit(-12, result.stderr)
+        return result.exit_code
+    if command == "push" and len(rest) == 2:
+        sent: int = client.push(serial, rest[0], rest[1])
+        say(-11, rest[0] + ": 1 file pushed, " + str(sent) + " bytes")
+        return 0
+    if command == "pull" and (len(rest) == 1 or len(rest) == 2):
+        local: str = "."
+        if len(rest) == 2:
+            local = rest[1]
+        got: int = client.pull(serial, rest[0], local)
+        say(-11, rest[0] + ": 1 file pulled, " + str(got) + " bytes")
+        return 0
+    if command == "install" and len(rest) > 0:
+        say(-11, client.install(serial, rest[len(rest) - 1], rest[0:len(rest) - 1]))
+        return 0
+    return usage()
+
+
+def main() -> int:
+    try:
+        return run(sys.argv[1:len(sys.argv)])
+    except AdbError as e:
+        say(-12, "adb: error: " + e.message)
+        return 1
+
+
+sys.exit(main())

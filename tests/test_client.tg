@@ -1,0 +1,184 @@
+# Client tests against tests/fake_server.tg. Arguments: port, scratch folder.
+# Every client here uses the fake server's port, never 5037.
+
+import sys
+from adbclient import AdbClient, AdbDevice, AdbShellResult, AdbStat, AdbError, adb_quote_arg
+from tigr_net.sock import Listener, listen
+from win32.file import read_file_u8, write_file_u8, exists, make_dirs
+
+failures: list[str] = []
+
+
+def check(name: str, ok: bool) -> None:
+    if not ok:
+        failures.append(name)
+        print("FAIL " + name)
+
+
+def pattern(n: int) -> list[u8]:
+    out: list[u8] = []
+    for i in range(n):
+        out.append(u8((i * 31 + i // 65536) & 255))
+    return out
+
+
+def load(path: str) -> list[u8]:
+    out: list[u8] = []
+    read_file_u8(path, out)
+    return out
+
+
+def same(a: list[u8], b: list[u8]) -> bool:
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        if a[i] != b[i]:
+            return False
+    return True
+
+
+def shell_error(c: AdbClient, serial: str, command: str) -> str:
+    try:
+        c.shell(serial, command)
+    except AdbError as e:
+        return e.message
+    return ""
+
+
+def push_error(c: AdbClient, local: str, remote: str) -> str:
+    try:
+        c.push("FAKE", local, remote)
+    except AdbError as e:
+        return e.message
+    return ""
+
+
+def pull_error(c: AdbClient, remote: str, local: str) -> str:
+    try:
+        c.pull("FAKE", remote, local)
+    except AdbError as e:
+        return e.message
+    return ""
+
+
+def install_error(c: AdbClient, apk: str) -> str:
+    options: list[str] = []
+    try:
+        c.install("FAKE", apk, options)
+    except AdbError as e:
+        return e.message
+    return ""
+
+
+def host_services(c: AdbClient) -> None:
+    check("version", c.version() == 41)
+    found: list[AdbDevice] = c.devices()
+    check("devices count", len(found) == 2)
+    check("device 1", found[0].serial == "FAKE" and found[0].state == "device")
+    check("device 1 detail", found[0].detail == "product:p model:M transport_id:1")
+    check("device 2", found[1].serial == "OTHER" and found[1].state == "unauthorized")
+    check("features", "shell_v2" in c.features("FAKE"))
+
+
+def shell_service(c: AdbClient) -> None:
+    r: AdbShellResult = c.shell("FAKE", "echo")
+    check("shell exit", r.exit_code == 7)
+    check("shell stdout", r.out_text() == "hello\n")
+    check("shell stderr", r.err_text() == "warn\n")
+    any: AdbShellResult = c.shell("", "echo")
+    check("shell any device", any.exit_code == 7)
+    big: AdbShellResult = c.shell("FAKE", "big")
+    check("shell big length", big.exit_code == 0 and len(big.stdout) == 400000)
+    check("shell big bytes", int(big.stdout[199999]) == (199999 * 7) & 255 and int(big.stdout[200001]) == 7)
+    check("shell without exit", "without an exit status" in shell_error(c, "FAKE", "noexit"))
+    check("unknown serial", "not found" in shell_error(c, "nosuch", "echo"))
+
+
+def file_services(c: AdbClient, dir: str) -> None:
+    sizes: list[int] = [0, 1, 65535, 65536, 65537, 300000]
+    for n in sizes:
+        data: list[u8] = pattern(n)
+        source: str = dir + "/src " + str(n) + " é.bin"
+        write_file_u8(source, data)
+        remote: str = "/data/file " + str(n)
+        check("push " + str(n), c.push("FAKE", source, remote) == n)
+        st: AdbStat = c.stat("FAKE", remote)
+        check("stat " + str(n), st.exists() and st.size == n and not st.is_dir())
+        target: str = dir + "/out" + str(n) + ".bin"
+        check("pull " + str(n), c.pull("FAKE", remote, target) == n)
+        check("round trip " + str(n), same(load(target), data))
+        check("no part file " + str(n), not exists(target + ".adbpart"))
+    small: str = dir + "/src 1 é.bin"
+    c.push("FAKE", small, "/dir")
+    check("push into directory", c.stat("FAKE", "/dir/src 1 é.bin").size == 1)
+    make_dirs(dir + "/into")
+    c.pull("FAKE", "/data/file 65537", dir + "/into")
+    check("pull into directory", len(load(dir + "/into/file 65537")) == 65537)
+    check("push refused", "Permission denied" in push_error(c, dir + "/src 300000 é.bin", "/deny/x"))
+    check("push missing local", "cannot stat" in push_error(c, dir + "/absent", "/data/x"))
+    check("push directory", "not supported" in push_error(c, dir, "/data/x"))
+    check("pull missing", "does not exist" in pull_error(c, "/data/none", dir + "/none"))
+    check("pull missing leaves nothing", not exists(dir + "/none"))
+    keep: str = dir + "/keep.bin"
+    write_file_u8(keep, pattern(5))
+    check("pull truncated", "closed" in pull_error(c, "/trunc", keep))
+    check("truncated pull keeps the old file", len(load(keep)) == 5 and not exists(keep + ".adbpart"))
+
+
+def install_services(c: AdbClient, dir: str) -> None:
+    good: str = dir + "/good.apk"
+    data: list[u8] = pattern(150000)
+    data[0] = u8(80)
+    data[1] = u8(75)
+    write_file_u8(good, data)
+    options: list[str] = ["-r", "a'b"]
+    check("install streamed", c.install("FAKE", good, options) == "Success")
+    log: str = c.shell("FAKE", "log").out_text()
+    check("install command", "exec:cmd package 'install' '-r' 'a'\\''b' -S 150000" in log)
+    check("push mode and mtime", "send /data/file 1,33206\ndone True" in log)
+    none: list[str] = []
+    check("install pushed", c.install("OLD", good, none) == "Success")
+    after: str = c.shell("FAKE", "log").out_text()
+    check("legacy commands", "shell pm 'install' '/data/local/tmp/good.apk'\nshell rm -f '/data/local/tmp/good.apk'" in after)
+    bad: str = dir + "/bad.apk"
+    write_file_u8(bad, pattern(10))
+    check("install failure", "INSTALL_FAILED_INVALID_APK" in install_error(c, bad))
+    check("install needs apk", "doesn't end .apk" in install_error(c, dir + "/x.txt"))
+
+
+def no_server() -> None:
+    listener: Listener = listen("127.0.0.1:0", 1)
+    port: int = listener.addr().port
+    listener.close()
+    message: str = ""
+    try:
+        AdbClient(port).version()
+    except AdbError as e:
+        message = e.message
+    check("no server", "cannot connect to adb server" in message)
+
+
+def main() -> int:
+    port: int = int(sys.argv[1])
+    dir: str = sys.argv[2]
+    make_dirs(dir)
+    check("never the real server", port != 5037)
+    check("quote", adb_quote_arg("x y") == "'x y'")
+    c: AdbClient = AdbClient(port, "127.0.0.1", 30000)
+    host_services(c)
+    shell_service(c)
+    file_services(c, dir)
+    install_services(c, dir)
+    no_server()
+    try:
+        c._adb_query("host:test-quit")
+    except AdbError as e:
+        check("quit " + e.message, False)
+    if len(failures) > 0:
+        print("CLIENT TESTS FAILED: " + str(len(failures)))
+        return 1
+    print("CLIENT TESTS PASSED")
+    return 0
+
+
+sys.exit(main())

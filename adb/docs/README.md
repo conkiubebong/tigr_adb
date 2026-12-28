@@ -1,9 +1,10 @@
 # tigr_adb documentation
 
-tigr_adb builds and reads the messages of three ADB protocols. It does not open connections: you send and receive the bytes yourself and pass complete frames to the parsing functions.
+`adbclient` talks to a running adb server over TCP. The other imports only build and read the messages of three ADB protocols: you send and receive the bytes yourself and pass complete frames to the parsing functions.
 
 | Page | Contents |
 |---|---|
+| [Client](client.md) | `adbclient`: devices, shell, push, pull, install |
 | [Host protocol](host-protocol.md) | `hostproto`: `host:` commands and their replies |
 | [Shell v2](shell-v2.md) | `shellv2`: stdin, stdout, stderr and exit packets |
 | [Sync](sync.md) | `syncproto`: STAT, SEND, RECV, DATA and DONE |
@@ -19,4 +20,4 @@ tigr_adb builds and reads the messages of three ADB protocols. It does not open 
 
 ## One import
 
-`adb` re-exports every public name of the four imports above, so `from adb import host_request_frame, stat_request_hex` works. It is in the source and is not part of the v0.1.6 release; with v0.1.6 use the four imports.
+`adb` re-exports every public name of `hostproto`, `shellv2`, `syncproto` and `bytesutil`, so `from adb import host_request_frame, stat_request_hex` works. `adbclient` is imported on its own.

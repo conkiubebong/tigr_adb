@@ -1,0 +1,7 @@
+The socket client in `adb/client/` follows the behaviour of the Android Debug
+Bridge client from the Android Open Source Project
+(packages/modules/adb: adb_client.cpp, commandline.cpp, file_sync_client.cpp,
+file_sync_protocol.h, shell_protocol.h, adb_install.cpp, adb_utils.cpp).
+
+Copyright (C) The Android Open Source Project.
+Licensed under the Apache License, Version 2.0; see LICENSE-APACHE.

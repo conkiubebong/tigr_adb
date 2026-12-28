@@ -1,0 +1,167 @@
+# One TCP connection to a running ADB server, speaking the smart-socket protocol
+# (hex4 length + service name, then OKAY or FAIL). Ported from the AOSP client side
+# (adb_client.cpp, Apache-2.0). This file never starts or stops an adb server.
+
+import mem
+from tigr_net.sock import Conn, dial, wait_fd, READABLE, WRITABLE, now_ms
+from tigr_net.errors import NET_E_WOULDBLOCK, NET_E_INTR, NET_E_TIMEOUT, err_name
+from hostproto import host_request_frame
+
+ADB_BLOCK: int = 65536
+
+
+class AdbError(Exception):
+    """Any failure talking to the adb server or the device. str(e) is the message."""
+    message: str
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class AdbLink:
+    """A connection plus one reusable memory block of ADB_BLOCK + 8 bytes (`block`).
+    `timeout_ms` is an idle limit for each wait; negative waits for ever.
+    Always call close(): it frees the block."""
+    conn: Conn
+    block: int
+    timeout_ms: int
+
+    def __init__(self, host: str, port: int, timeout_ms: int) -> None:
+        connect_limit: int = 10000
+        self.conn = dial(host + ":" + str(port), connect_limit)
+        self.timeout_ms = timeout_ms
+        self.block = 0
+        if self.conn.err != 0:
+            raise AdbError("cannot connect to adb server at " + host + ":" + str(port) + " (" + err_name(-self.conn.err) + "); start it with `adb start-server`")
+        self.block = mem.alloc(ADB_BLOCK + 8)
+
+    def close(self) -> None:
+        if not self.conn.closed:
+            self.conn.close()
+        if self.block != 0:
+            mem.free(self.block)
+            self.block = 0
+
+    def _adb_wait(self, events: int) -> None:
+        w: int = wait_fd(self.conn.fd, events, self.timeout_ms)
+        if w == 0:
+            raise AdbError("timed out waiting for the adb server")
+        if w < 0 and w != -NET_E_INTR:
+            raise AdbError("socket wait failed: " + err_name(-w))
+
+    def send_block(self, addr: int, n: int) -> None:
+        """Send n bytes starting at the memory address."""
+        sent: int = 0
+        while sent < n:
+            r: int = self.conn.try_write_raw(addr + sent, n - sent)
+            if r >= 0:
+                sent += r
+            elif r == -NET_E_WOULDBLOCK:
+                self._adb_wait(WRITABLE)
+            elif r != -NET_E_INTR:
+                raise AdbError("send to adb server failed: " + err_name(-r))
+
+    def recv_some(self, addr: int, n: int) -> int:
+        """At least one byte into the memory at addr, 0 when the peer closed."""
+        while True:
+            r: int = self.conn.try_read_raw(addr, n)
+            if r >= 0:
+                return r
+            if r == -NET_E_WOULDBLOCK:
+                self._adb_wait(READABLE)
+            elif r != -NET_E_INTR:
+                raise AdbError("receive from adb server failed: " + err_name(-r))
+        return 0
+
+    def recv_exact(self, addr: int, n: int) -> None:
+        got: int = 0
+        while got < n:
+            r: int = self.recv_some(addr + got, n - got)
+            if r == 0:
+                raise AdbError("adb server closed the connection")
+            got += r
+
+    def recv_bytes(self, n: int) -> list[u8]:
+        """Exactly n bytes as a list."""
+        out: list[u8] = []
+        left: int = n
+        while left > 0:
+            want: int = left
+            if want > ADB_BLOCK:
+                want = ADB_BLOCK
+            self.recv_exact(self.block, want)
+            for i in range(want):
+                out.append(u8(mem.read_u8(self.block + i)))
+            left -= want
+        return out
+
+    def recv_str(self, n: int) -> str:
+        raw: list[u8] = self.recv_bytes(n)
+        return raw.decode_utf8()
+
+    def recv_to_end(self) -> list[u8]:
+        """Everything until the peer closes."""
+        out: list[u8] = []
+        while True:
+            r: int = self.recv_some(self.block, ADB_BLOCK)
+            if r == 0:
+                return out
+            for i in range(r):
+                out.append(u8(mem.read_u8(self.block + i)))
+        return out
+
+    def send_bytes(self, data: list[u8], n: int) -> None:
+        at: int = 0
+        while at < n:
+            take: int = n - at
+            if take > ADB_BLOCK:
+                take = ADB_BLOCK
+            for i in range(take):
+                mem.write_u8(self.block + i, int(data[at + i]))
+            self.send_block(self.block, take)
+            at += take
+
+    def recv_hex_payload(self) -> str:
+        """hex4 length followed by that many bytes of text."""
+        head: str = self.recv_str(4)
+        n: int = adb_parse_hex4(head)
+        return self.recv_str(n)
+
+    def request(self, service: str) -> None:
+        """Send one service request and read OKAY; FAIL raises AdbError with the server text."""
+        z: list[u8] = service.encode_utf8z()
+        size: int = len(z) - 1
+        if size > 65535:
+            raise AdbError("service name is too long")
+        # The length prefix counts bytes, so it is taken from the encoded size.
+        head: list[u8] = adb_hex4_bytes(size)
+        self.send_bytes(head, 4)
+        self.send_bytes(z, size)
+        status: str = self.recv_str(4)
+        if status == "OKAY":
+            return
+        if status == "FAIL":
+            raise AdbError(self.recv_hex_payload())
+        raise AdbError("bad reply from adb server to " + service)
+
+
+def adb_hex4_bytes(n: int) -> list[u8]:
+    digits: str = "0123456789abcdef"
+    text: str = digits[(n >> 12) & 15] + digits[(n >> 8) & 15] + digits[(n >> 4) & 15] + digits[n & 15]
+    z: list[u8] = text.encode_utf8z()
+    return z[0:4]
+
+
+def adb_parse_hex4(text: str) -> int:
+    value: int = 0
+    if len(text) != 4:
+        raise AdbError("bad length field from adb server")
+    for i in range(4):
+        d: int = "0123456789abcdef".find(text[i])
+        if d < 0:
+            d = "0123456789ABCDEF".find(text[i])
+        if d < 0:
+            raise AdbError("bad length field from adb server: " + text)
+        value = value * 16 + d
+    return value

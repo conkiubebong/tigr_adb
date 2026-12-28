@@ -1,0 +1,431 @@
+# ADB client over a running adb server: devices, shell (protocol v2), push, pull,
+# stat and install. Behaviour follows the AOSP client (commandline.cpp,
+# file_sync_client.cpp, adb_install.cpp; Apache-2.0), reduced to sync protocol v1
+# without compression.
+
+import mem
+from win32.file import File, open_read, create, is_dir, remove_file, rename_over
+from win32.errors import error_text
+from tigrfs.types import FsError, FileInfo
+from tigrfs_windows import stat as adb_local_stat
+from adb.client.link import AdbLink, AdbError, ADB_BLOCK
+
+ADB_SERVER_PORT: int = 5037
+# S_IFREG | 0666: what adb on Windows sends for a writable file.
+ADB_PUSH_MODE: int = 33206
+_ADB_DIR_BITS: int = 16384
+_ADB_TYPE_MASK: int = 61440
+
+
+class AdbDevice:
+    """One line of `devices -l`: serial, state ("device", "offline", "unauthorized", ...)
+    and the rest of the line (product:, model:, transport_id:, ...)."""
+    serial: str
+    state: str
+    detail: str
+
+    def __init__(self, serial: str, state: str, detail: str) -> None:
+        self.serial = serial
+        self.state = state
+        self.detail = detail
+
+
+class AdbShellResult:
+    """Exit status and the two output streams of a shell command, byte for byte."""
+    exit_code: int
+    stdout: list[u8]
+    stderr: list[u8]
+
+    def __init__(self, exit_code: int, stdout: list[u8], stderr: list[u8]) -> None:
+        self.exit_code = exit_code
+        self.stdout = stdout
+        self.stderr = stderr
+
+    def out_text(self) -> str:
+        return self.stdout.decode_utf8()
+
+    def err_text(self) -> str:
+        return self.stderr.decode_utf8()
+
+
+class AdbStat:
+    """Sync STAT reply. mode 0 means the path does not exist (or cannot be read).
+    `size` is the 32-bit value of sync protocol v1."""
+    mode: int
+    size: int
+    mtime: int
+
+    def __init__(self, mode: int, size: int, mtime: int) -> None:
+        self.mode = mode
+        self.size = size
+        self.mtime = mtime
+
+    def exists(self) -> bool:
+        return self.mode != 0
+
+    def is_dir(self) -> bool:
+        return (self.mode & _ADB_TYPE_MASK) == _ADB_DIR_BITS
+
+
+class AdbClient:
+    """A client of the adb server on `host`:`port`. Every call opens its own
+    connection and closes it, so there is nothing to close. `serial` "" means the only
+    connected device. `timeout_ms` limits each wait for data; negative waits for ever."""
+    host: str
+    port: int
+    timeout_ms: int
+
+    def __init__(self, port: int = 5037, host: str = "127.0.0.1", timeout_ms: int = 120000) -> None:
+        self.port = port
+        self.host = host
+        self.timeout_ms = timeout_ms
+
+    def _adb_open(self) -> AdbLink:
+        return AdbLink(self.host, self.port, self.timeout_ms)
+
+    def _adb_query(self, service: str) -> str:
+        link: AdbLink = self._adb_open()
+        try:
+            link.request(service)
+            return link.recv_hex_payload()
+        finally:
+            link.close()
+
+    def _adb_service(self, serial: str, service: str) -> AdbLink:
+        """Switch a new connection to the device and start the service. Caller closes."""
+        link: AdbLink = self._adb_open()
+        ok: bool = False
+        try:
+            if serial == "":
+                link.request("host:transport-any")
+            else:
+                link.request("host:transport:" + serial)
+            link.request(service)
+            ok = True
+            return link
+        finally:
+            if not ok:
+                link.close()
+
+    def version(self) -> int:
+        """Protocol version of the server (41 for current servers)."""
+        text: str = self._adb_query("host:version")
+        value: int = 0
+        for i in range(len(text)):
+            d: int = "0123456789abcdef".find(text[i])
+            if d < 0:
+                raise AdbError("bad version from adb server: " + text)
+            value = value * 16 + d
+        return value
+
+    def devices(self) -> list[AdbDevice]:
+        text: str = self._adb_query("host:devices-l")
+        out: list[AdbDevice] = []
+        for line in text.split("\n"):
+            words: list[str] = []
+            for w in line.replace("\t", " ").split(" "):
+                if w != "":
+                    words.append(w)
+            if len(words) >= 2:
+                out.append(AdbDevice(words[0], words[1], " ".join(words[2:len(words)])))
+        return out
+
+    def features(self, serial: str) -> list[str]:
+        service: str = "host:features"
+        if serial != "":
+            service = "host-serial:" + serial + ":features"
+        return self._adb_query(service).split(",")
+
+    def shell(self, serial: str, command: str) -> AdbShellResult:
+        """Run a command with shell protocol v2 (Android 7 and later). Standard input
+        is closed at once."""
+        if "shell_v2" not in self.features(serial):
+            raise AdbError("device does not support shell_v2")
+        link: AdbLink = self._adb_service(serial, "shell,v2,raw:" + command)
+        try:
+            close_stdin: list[u8] = [u8(4), u8(0), u8(0), u8(0), u8(0)]
+            link.send_bytes(close_stdin, 5)
+            out: list[u8] = []
+            err: list[u8] = []
+            while True:
+                if not _adb_read_header(link):
+                    raise AdbError("shell ended without an exit status")
+                kind: int = mem.read_u8(link.block)
+                left: int = _adb_u32_at(link.block + 1)
+                if kind == 3:
+                    if left != 1:
+                        raise AdbError("bad exit packet")
+                    link.recv_exact(link.block, 1)
+                    return AdbShellResult(mem.read_u8(link.block), out, err)
+                while left > 0:
+                    take: int = left
+                    if take > ADB_BLOCK:
+                        take = ADB_BLOCK
+                    link.recv_exact(link.block, take)
+                    if kind == 1:
+                        for i in range(take):
+                            out.append(u8(mem.read_u8(link.block + i)))
+                    elif kind == 2:
+                        for i in range(take):
+                            err.append(u8(mem.read_u8(link.block + i)))
+                    left -= take
+        finally:
+            link.close()
+
+    def stat(self, serial: str, remote: str) -> AdbStat:
+        link: AdbLink = self._adb_service(serial, "sync:")
+        try:
+            st: AdbStat = _adb_sync_stat(link, remote)
+            _adb_sync_quit(link)
+            return st
+        finally:
+            link.close()
+
+    def push(self, serial: str, local: str, remote: str, mode: int = 33206) -> int:
+        """Copy one local file to the device; returns the bytes sent. A remote directory
+        (or a path ending in /) receives the file under its local name."""
+        if is_dir(local):
+            raise AdbError("push of a directory is not supported: " + local)
+        info: FileInfo = FileInfo()
+        try:
+            info = adb_local_stat(local)
+        except FsError as e:
+            raise AdbError("cannot stat " + local + ": " + e.text)
+        source: File = open_read(local)
+        if not source.valid:
+            raise AdbError("cannot read " + local + ": " + error_text(source.code))
+        try:
+            link: AdbLink = self._adb_service(serial, "sync:")
+            try:
+                target: str = remote
+                if _adb_sync_stat(link, remote).is_dir() or remote.endswith("/"):
+                    if not target.endswith("/"):
+                        target = target + "/"
+                    target = target + _adb_base_name(local)
+                sent: int = _adb_send_file(link, source, target, mode, info.mtime_sec)
+                _adb_sync_quit(link)
+                return sent
+            finally:
+                link.close()
+        finally:
+            source.close()
+
+    def pull(self, serial: str, remote: str, local: str) -> int:
+        """Copy one device file to a local path (or into a local directory); returns the
+        bytes received. The target is replaced only after a complete transfer."""
+        link: AdbLink = self._adb_service(serial, "sync:")
+        try:
+            st: AdbStat = _adb_sync_stat(link, remote)
+            if not st.exists():
+                raise AdbError("remote object '" + remote + "' does not exist")
+            if st.is_dir():
+                raise AdbError("pull of a directory is not supported: " + remote)
+            target: str = local
+            if is_dir(local):
+                if not target.endswith("/") and not target.endswith("\\"):
+                    target = target + "/"
+                target = target + _adb_base_name(remote)
+            got: int = _adb_recv_file(link, remote, target)
+            _adb_sync_quit(link)
+            return got
+        finally:
+            link.close()
+
+    def install(self, serial: str, apk: str, options: list[str]) -> str:
+        """Install one APK (options such as "-r" or "-d" go to the package manager).
+        Streams it to `cmd package` when the device has it, else pushes it to
+        /data/local/tmp and runs `pm`. Returns the "Success ..." line or raises."""
+        if not apk.lower().endswith(".apk"):
+            raise AdbError("filename doesn't end .apk: " + apk)
+        flags: str = ""
+        for option in options:
+            flags = flags + " " + adb_quote_arg(option)
+        if "cmd" not in self.features(serial):
+            temp: str = "/data/local/tmp/" + _adb_base_name(apk)
+            self.push(serial, apk, temp)
+            try:
+                run: AdbShellResult = self.shell(serial, "pm 'install'" + flags + " " + adb_quote_arg(temp))
+                said: str = run.out_text() + run.err_text()
+                if run.exit_code != 0 or "Success" not in said:
+                    raise AdbError("failed to install " + apk + ": " + said.strip())
+                return said.strip()
+            finally:
+                self.shell(serial, "rm -f " + adb_quote_arg(temp))
+        source: File = open_read(apk)
+        if not source.valid:
+            raise AdbError("cannot read " + apk + ": " + error_text(source.code))
+        try:
+            size: int = source.size()
+            link: AdbLink = self._adb_service(serial, "exec:cmd package 'install'" + flags + " -S " + str(size))
+            try:
+                left: int = size
+                while left > 0:
+                    got: int = source.read_block(link.block, ADB_BLOCK)
+                    if got <= 0:
+                        raise AdbError("cannot read " + apk)
+                    if got > left:
+                        got = left
+                    link.send_block(link.block, got)
+                    left -= got
+                reply: list[u8] = link.recv_to_end()
+                line: str = reply.decode_utf8().strip()
+                if not line.startswith("Success"):
+                    raise AdbError("failed to install " + apk + ": " + line)
+                return line
+            finally:
+                link.close()
+        finally:
+            source.close()
+
+
+def adb_quote_arg(text: str) -> str:
+    """Single-quote one argument for the device shell."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def _adb_base_name(path: str) -> str:
+    start: int = 0
+    for i in range(len(path)):
+        if path[i] == "/" or path[i] == "\\" or path[i] == ":":
+            start = i + 1
+    return path[start:len(path)]
+
+
+def _adb_u32_at(addr: int) -> int:
+    return mem.read_u8(addr) | (mem.read_u8(addr + 1) << 8) | (mem.read_u8(addr + 2) << 16) | (mem.read_u8(addr + 3) << 24)
+
+
+def _adb_put_u32(addr: int, value: int) -> None:
+    for i in range(4):
+        mem.write_u8(addr + i, (value >> (8 * i)) & 255)
+
+
+def _adb_put_id(addr: int, name: str) -> None:
+    for i in range(4):
+        mem.write_u8(addr + i, ord(name[i]))
+
+
+def _adb_read_header(link: AdbLink) -> bool:
+    """The 5-byte shell packet header into the block; False on a clean end of stream."""
+    got: int = link.recv_some(link.block, 5)
+    if got == 0:
+        return False
+    if got < 5:
+        link.recv_exact(link.block + got, 5 - got)
+    return True
+
+
+def _adb_sync_id(link: AdbLink) -> str:
+    out: str = ""
+    for i in range(4):
+        out = out + chr(mem.read_u8(link.block + i))
+    return out
+
+
+def _adb_sync_request(link: AdbLink, name: str, path: str) -> None:
+    z: list[u8] = path.encode_utf8z()
+    n: int = len(z) - 1
+    if n > 1024 + 16:
+        raise AdbError("path is too long: " + path)
+    _adb_put_id(link.block, name)
+    _adb_put_u32(link.block + 4, n)
+    for i in range(n):
+        mem.write_u8(link.block + 8 + i, int(z[i]))
+    link.send_block(link.block, 8 + n)
+
+
+def _adb_sync_quit(link: AdbLink) -> None:
+    _adb_put_id(link.block, "QUIT")
+    _adb_put_u32(link.block + 4, 0)
+    link.send_block(link.block, 8)
+
+
+def _adb_sync_stat(link: AdbLink, path: str) -> AdbStat:
+    _adb_sync_request(link, "STAT", path)
+    link.recv_exact(link.block, 16)
+    if _adb_sync_id(link) != "STAT":
+        raise AdbError("bad STAT reply")
+    return AdbStat(_adb_u32_at(link.block + 4), _adb_u32_at(link.block + 8), _adb_u32_at(link.block + 12))
+
+
+def _adb_sync_failure(link: AdbLink, length: int) -> str:
+    if length > ADB_BLOCK:
+        return "oversized error message"
+    return link.recv_str(length)
+
+
+def _adb_sync_status(link: AdbLink, path: str) -> None:
+    link.recv_exact(link.block, 8)
+    kind: str = _adb_sync_id(link)
+    if kind == "OKAY":
+        return
+    if kind == "FAIL":
+        raise AdbError(path + ": " + _adb_sync_failure(link, _adb_u32_at(link.block + 4)))
+    raise AdbError("bad sync reply for " + path)
+
+
+def _adb_send_file(link: AdbLink, source: File, target: str, mode: int, mtime: int) -> int:
+    _adb_sync_request(link, "SEND", target + "," + str(mode))
+    total: int = 0
+    broken: str = ""
+    try:
+        while True:
+            got: int = source.read_block(link.block + 8, ADB_BLOCK)
+            if got < 0:
+                raise AdbError("cannot read " + source.path + ": " + error_text(source.code))
+            if got == 0:
+                break
+            _adb_put_id(link.block, "DATA")
+            _adb_put_u32(link.block + 4, got)
+            link.send_block(link.block, 8 + got)
+            total += got
+        _adb_put_id(link.block, "DONE")
+        _adb_put_u32(link.block + 4, mtime)
+        link.send_block(link.block, 8)
+    except AdbError as e:
+        broken = e.message
+    if broken != "":
+        # The device may have sent FAIL and closed: its text explains more than ours.
+        try:
+            _adb_sync_status(link, target)
+        except AdbError as reply:
+            if reply.message.startswith(target + ": "):
+                raise AdbError(reply.message)
+        raise AdbError(broken)
+    _adb_sync_status(link, target)
+    return total
+
+
+def _adb_recv_file(link: AdbLink, remote: str, target: str) -> int:
+    part: str = target + ".adbpart"
+    sink: File = create(part)
+    if not sink.valid:
+        raise AdbError("cannot create " + target + ": " + error_text(sink.code))
+    done: bool = False
+    try:
+        _adb_sync_request(link, "RECV", remote)
+        total: int = 0
+        while True:
+            link.recv_exact(link.block, 8)
+            kind: str = _adb_sync_id(link)
+            n: int = _adb_u32_at(link.block + 4)
+            if kind == "DONE":
+                break
+            if kind == "FAIL":
+                raise AdbError(remote + ": " + _adb_sync_failure(link, n))
+            if kind != "DATA" or n > ADB_BLOCK:
+                raise AdbError("bad sync reply for " + remote)
+            link.recv_exact(link.block, n)
+            if not sink.write_block(link.block, n):
+                raise AdbError("cannot write " + target + ": " + error_text(sink.code))
+            total += n
+        sink.close()
+        code: int = rename_over(part, target)
+        if code != 0:
+            raise AdbError("cannot replace " + target + ": " + error_text(code))
+        done = True
+        return total
+    finally:
+        sink.close()
+        if not done:
+            remove_file(part)

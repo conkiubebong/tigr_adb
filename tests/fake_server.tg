@@ -1,0 +1,252 @@
+# A stand-in adb server for tests/test_client.tg: listens on a free loopback port,
+# writes the port to the file named on the command line and answers the services
+# the client uses, keeping pushed files in memory. No real adb is involved.
+
+import sys
+import fs
+from tigr_net.sock import Conn, Listener, listen
+
+FILES: dict[str, list[u8]] = {}
+LOG: list[str] = []
+
+
+def text_bytes(text: str) -> list[u8]:
+    z: list[u8] = text.encode_utf8z()
+    return z[0:len(z) - 1]
+
+
+def send(conn: Conn, data: list[u8]) -> None:
+    conn.write(data, 0, len(data))
+
+
+def send_text(conn: Conn, text: str) -> None:
+    send(conn, text_bytes(text))
+
+
+def recv(conn: Conn, n: int) -> list[u8]:
+    """Exactly n bytes; a shorter list means the client went away."""
+    buf: list[u8] = []
+    for i in range(n):
+        buf.append(u8(0))
+    if n > 0 and conn.read_full(buf, 0, n) < 0:
+        return buf[0:conn.count]
+    return buf
+
+
+def hex4(n: int) -> str:
+    d: str = "0123456789abcdef"
+    return d[(n >> 12) & 15] + d[(n >> 8) & 15] + d[(n >> 4) & 15] + d[n & 15]
+
+
+def le32(n: int) -> list[u8]:
+    return [u8(n & 255), u8((n >> 8) & 255), u8((n >> 16) & 255), u8((n >> 24) & 255)]
+
+
+def read_le32(b: list[u8], at: int) -> int:
+    return int(b[at]) | (int(b[at + 1]) << 8) | (int(b[at + 2]) << 16) | (int(b[at + 3]) << 24)
+
+
+def okay_payload(conn: Conn, text: str) -> None:
+    send_text(conn, "OKAY" + hex4(len(text_bytes(text))) + text)
+
+
+def fail(conn: Conn, text: str) -> None:
+    send_text(conn, "FAIL" + hex4(len(text_bytes(text))) + text)
+
+
+def request(conn: Conn) -> str:
+    head: list[u8] = recv(conn, 4)
+    if len(head) < 4:
+        return ""
+    n: int = 0
+    for b in head:
+        n = n * 16 + "0123456789abcdef".find(chr(int(b)))
+    body: list[u8] = recv(conn, n)
+    return body.decode_utf8()
+
+
+def packet(conn: Conn, kind: int, data: list[u8]) -> None:
+    head: list[u8] = [u8(kind)]
+    head.extend(le32(len(data)))
+    send(conn, head)
+    send(conn, data)
+
+
+def shell(conn: Conn, command: str) -> None:
+    closing: list[u8] = recv(conn, 5)
+    if len(closing) != 5 or int(closing[0]) != 4:
+        return
+    LOG.append("shell " + command)
+    code: int = 0
+    if command == "echo":
+        packet(conn, 1, text_bytes("hel"))
+        packet(conn, 2, text_bytes("warn\n"))
+        packet(conn, 1, text_bytes("lo\n"))
+        code = 7
+    elif command == "big":
+        data: list[u8] = []
+        for i in range(200000):
+            data.append(u8((i * 7) & 255))
+        packet(conn, 1, data)
+        packet(conn, 1, data)
+    elif command == "noexit":
+        packet(conn, 1, text_bytes("partial"))
+        return
+    elif command == "log":
+        packet(conn, 1, text_bytes("\n".join(LOG)))
+    elif command.startswith("pm "):
+        packet(conn, 1, text_bytes("Success\n"))
+    status: list[u8] = [u8(code)]
+    packet(conn, 3, status)
+
+
+def sync_fail(conn: Conn, text: str) -> None:
+    send_text(conn, "FAIL")
+    send(conn, le32(len(text_bytes(text))))
+    send_text(conn, text)
+
+
+def sync(conn: Conn) -> None:
+    while True:
+        head: list[u8] = recv(conn, 8)
+        if len(head) < 8:
+            return
+        name: str = head[0:4].decode_utf8()
+        if name == "QUIT":
+            return
+        body: list[u8] = recv(conn, read_le32(head, 4))
+        path: str = body.decode_utf8()
+        if name == "STAT":
+            mode: int = 0
+            size: int = 0
+            if path == "/dir" or path == "/dir/":
+                mode = 16877
+            elif path in FILES:
+                mode = 33206
+                size = len(FILES[path])
+            elif path == "/trunc":
+                mode = 33206
+                size = 10
+            send_text(conn, "STAT")
+            send(conn, le32(mode))
+            send(conn, le32(size))
+            send(conn, le32(1000))
+        elif name == "SEND":
+            comma: int = path.rfind(",")
+            target: str = path[0:comma]
+            LOG.append("send " + path)
+            if target.startswith("/deny"):
+                # Like adbd: report, then drain what the client is still sending.
+                sync_fail(conn, "Permission denied")
+                while True:
+                    skip: list[u8] = recv(conn, 8)
+                    if len(skip) < 8 or skip[0:4].decode_utf8() != "DATA":
+                        return
+                    recv(conn, read_le32(skip, 4))
+            data: list[u8] = []
+            while True:
+                chunk: list[u8] = recv(conn, 8)
+                if len(chunk) < 8:
+                    return
+                kind: str = chunk[0:4].decode_utf8()
+                if kind == "DONE":
+                    LOG.append("done " + str(read_le32(chunk, 4) > 0))
+                    break
+                if kind != "DATA" or read_le32(chunk, 4) > 65536:
+                    sync_fail(conn, "bad chunk")
+                    return
+                data.extend(recv(conn, read_le32(chunk, 4)))
+            FILES[target] = data
+            send_text(conn, "OKAY")
+            send(conn, le32(0))
+        elif name == "RECV":
+            if path == "/trunc":
+                send_text(conn, "DATA")
+                send(conn, le32(10))
+                send_text(conn, "abc")
+                return
+            if not (path in FILES):
+                sync_fail(conn, "No such file or directory")
+                return
+            stored: list[u8] = FILES[path].copy()
+            at: int = 0
+            while at < len(stored):
+                take: int = len(stored) - at
+                if take > 65536:
+                    take = 65536
+                send_text(conn, "DATA")
+                send(conn, le32(take))
+                send(conn, stored[at:at + take])
+                at += take
+            send_text(conn, "DONE")
+            send(conn, le32(0))
+        else:
+            return
+
+
+def install(conn: Conn, service: str) -> None:
+    size: int = int(service[service.rfind(" ") + 1:len(service)])
+    data: list[u8] = recv(conn, size)
+    LOG.append(service)
+    if len(data) == size and size >= 2 and int(data[0]) == 80 and int(data[1]) == 75:
+        send_text(conn, "Success\n")
+    else:
+        send_text(conn, "Failure [INSTALL_FAILED_INVALID_APK]\n")
+
+
+def serve(conn: Conn) -> bool:
+    """One connection; False when the test asks the server to stop."""
+    service: str = request(conn)
+    if service == "host:test-quit":
+        send_text(conn, "OKAY0000")
+        return False
+    if service == "host:version":
+        okay_payload(conn, "0029")
+    elif service == "host:devices-l":
+        okay_payload(conn, "FAKE                   device product:p model:M transport_id:1\nOTHER\tunauthorized transport_id:2\n")
+    elif service == "host:features" or service == "host-serial:FAKE:features":
+        okay_payload(conn, "shell_v2,cmd,stat_v2")
+    elif service == "host-serial:OLD:features":
+        okay_payload(conn, "shell_v2")
+    elif service.startswith("host-serial:"):
+        fail(conn, "device 'nosuch' not found")
+    elif service == "host:transport-any" or service == "host:transport:FAKE" or service == "host:transport:OLD":
+        send_text(conn, "OKAY")
+        inner: str = request(conn)
+        if inner == "sync:":
+            send_text(conn, "OKAY")
+            sync(conn)
+        elif inner.startswith("shell,v2,raw:"):
+            send_text(conn, "OKAY")
+            shell(conn, inner[13:len(inner)])
+        elif inner.startswith("exec:cmd package "):
+            send_text(conn, "OKAY")
+            install(conn, inner)
+        else:
+            fail(conn, "unknown service")
+    else:
+        fail(conn, "unknown host service")
+    return True
+
+
+def main() -> int:
+    listener: Listener = listen("127.0.0.1:0", 8)
+    if listener.err != 0:
+        print("fake server: cannot listen")
+        return 1
+    fs.write_text(sys.argv[1], str(listener.addr().port))
+    listener.set_deadline(300000)
+    running: bool = True
+    while running:
+        conn: Conn = listener.accept()
+        if conn.err != 0:
+            break
+        conn.set_deadline(30000)
+        running = serve(conn)
+        conn.shutdown_write()
+        conn.close()
+    listener.close()
+    return 0
+
+
+sys.exit(main())

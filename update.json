@@ -1,18 +1,21 @@
 {
   "name": "tigr_adb",
-  "description": "Encode ADB host, shell and sync protocol messages.",
-  "summary": "Encodes and parses ADB host, shell v2 and sync protocol frames in memory; the caller supplies the transport.",
+  "description": "ADB client for a running adb server, plus host, shell v2 and sync protocol codecs.",
+  "summary": "Client for a running adb server (devices, shell v2 with exit code, push, pull, install) plus in-memory host, shell v2 and sync protocol codecs.",
   "domain": "android-device",
-  "use_when": "Build or parse Android Debug Bridge protocol messages; not a ready-made ADB client, since no socket transport is included.",
+  "use_when": "Drive Android devices through a running adb server from Tigr (adbclient, Windows), or build and parse ADB protocol messages yourself; it does not start the adb server or talk USB.",
   "keywords": [
     "adb",
     "android debug bridge",
+    "adb client",
+    "push",
+    "install apk",
     "shell v2",
     "sync protocol",
     "host request",
     "android"
   ],
-  "latest": "v0.2.1",
+  "latest": "v0.3.0",
   "versions": {
     "v0.1.6": {
       "date": "2026-12-11",
@@ -37,10 +40,22 @@
       "dependencies": {
         "tigr_bytesutil": "v0.2.1"
       }
+    },
+    "v0.3.0": {
+      "url": "https://github.com/conkiubebong/tigr_adb/releases/download/v0.3.0/tigr_adb-v0.3.0.zip",
+      "sha256": "SHA",
+      "date": "2026-12-29",
+      "dependencies": {
+        "tigr_bytesutil": "v0.2.1",
+        "tigr_fs": "v0.2.7",
+        "tigr_net": "v0.3.15",
+        "tigr_win32": "v0.2.2"
+      }
     }
   },
   "imports": [
     "adb",
+    "adbclient",
     "bytesutil",
     "hostproto",
     "shellv2",
